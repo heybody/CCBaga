@@ -34,6 +34,7 @@ pub(crate) mod identity;
 pub(crate) mod residue;
 #[path = "cleaner_targets.rs"]
 mod targets;
+pub(crate) use targets::desktop_roots;
 #[path = "cleaner_transaction.rs"]
 mod transaction;
 #[cfg(test)]

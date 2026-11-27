@@ -7,7 +7,7 @@ store.rs: 缓存移动前后记录源/目标、属性、系统错误和部分回
 profile.rs: 只读显示白名单与本地凭据订阅/过期元数据，已认证归档生成脱敏摘要；状态只表示 local_unexpired/expired/refresh_available/api_key/unknown，不联网、不承诺自动续期，未知过期时间及旧摘要降级未知；API-only 设置仍是身份；只展示真实进程名/PID，不从可能复用 PID 的旧会话文件猜测工作区，不打开系统钥匙串或 Cookie。
 credentials.rs: 默认 Code 凭据按用户策略合并身份与共享 MCP/插件秘密；Desktop 的 Claude Safe Storage 为本机共用密钥，不随身份读写；切换只删除目标身份没有的 Code 钥匙串项目，同服务同账户原地改值；正文只在原生内存流动。
 archive.rs: 新身份分配独立编号；新快照排除固定锁的普通文件/空目录与精确默认 debug/latest 链接，不跟随或删除原件；通用迁移/恢复遍历仍拒绝全部链接；tar/Zstd 与旧 gzip 兼容验收，代次与卡片编号分离，源文件/压缩认证落盘/完整解包验收分阶段报告，完整认证后才交目录事务。
-catalog.rs: 有界读取账号 UUID/组织（缺失时邮箱/组织），以本机 HMAC 匹配稳定槽位；显式事务打开 Store 时仅为缺账号索引的旧副本验收建索引，缺摘要不强制解密；提交后去重/回收，未知账号与恢复检查点不猜测合并，Desktop-only 暂存保守保留。
+catalog.rs: Code UUID/组织（缺失时邮箱/组织）优先，无 Code 账号信息时用 Desktop lastKnownAccountUuid 的独立 HMAC 匹配槽位；首次显式操作从旧归档补建 Desktop 索引，保留卡片编号/名称，普通刷新不解包；显式事务打开 Store 时仅为缺账号索引的旧副本验收建索引，缺摘要不强制解密；提交后去重/回收，未知账号与恢复检查点不猜测合并，Desktop-only 暂存保守保留。
 compression.rs: Zstandard 级别 3 流式压缩与校验和，读取侧限制窗口并按魔数兼容旧 gzip；外层认证协议不变。
 optimization_tests.rs: 共享虚构账号夹具、A/B 连续切换、原地备份不动工作区与浏览器指针、缺摘要惰性保留、空身份往返、仓库路径/代理和跨应用不同账号资产保留、三平台路径契约、凭据刷新、跨组织隔离、崩溃恢复及压缩认证兼容；手动 500 会话性能样本不设 CI 时间阈值。
 backup_tests.rs: 临时 A 浏览器/B CLI 备份保留真实不匹配、摘要失败事务回滚、旧归档锁不恢复而非空同名目录不丢数据；内嵌 SHA 固定的 v0.2.48 zstd 0.13.3 三平台合成 v1 tar，由当前 0.14.2 解包并只重定位到夹具执行恢复；不访问真实来源、进程或钥匙串。
@@ -43,3 +43,5 @@ local.26：缓存占用回归新增真实追加日志句柄：即使 FILE_SHARE_
 local.27：文件预检/创建/恢复共用固定 Claude MSIX LocalCache 到当前 SID 的 WpSystem 重定向规则；普通链接仍拒绝，不更改系统包父目录 ACL。每个来源记录逻辑/实际路径和类型，错误包含具体节点；Windows 快速模式仅同卷缓存使用移动，跨卷或卷未知使用加密归档，会话合并跨卷先复制落盘后移除暂存。optimization_tests.rs 的忽略项 cross_volume_fast_switch_restore_rollback_and_carry_history 需 CCBAGA_TEST_OTHER_VOLUME 指向另一真实卷的可写夹具目录，覆盖快/慢空身份往返、失败回滚和历史带入。
 
 local.28：identities_open_claude 与身份事务互斥，未完成恢复时拒绝启动；macOS 按固定 Bundle ID 打开，Windows 使用系统注册的 claude:// 协议，不接收自定义目标。
+
+local.30：Desktop-only 同 UUID 更新原槽位，不同 UUID 独立；不使用未随身份恢复的组织字段。Code 与 Desktop 索引分开，不凭部分元数据合并；历史重复卡片不自动删除。兼容导入以接收端密钥重建相同索引。

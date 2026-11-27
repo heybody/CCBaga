@@ -1,5 +1,5 @@
 // [INPUT]: 虚构 UUID/组织/凭据、隔离文件系统和归档格式。
-// [OUTPUT]: A/B 往返去重、刷新凭据覆盖、跨组织隔离、旧版迁移与覆盖故障、Windows 双卷切换/回滚/会话合并、普通日志大小写与父目录边界、缓存占用时部分挪动回填、新 Windows 资料目录/回滚/Cowork 保留、个人设置和共享代理保留回归。
+// [OUTPUT]: Desktop UUID 去重/旧索引迁移/Code 优先及异常回退、A/B 往返去重、刷新凭据覆盖、跨组织隔离、旧版迁移与覆盖故障、Windows 双卷切换/回滚/会话合并、普通日志大小写与父目录边界、缓存占用时部分挪动回填、新 Windows 资料目录/回滚/Cowork 保留、个人设置和共享代理保留回归。
 // [POS]: 账号匹配与不可变归档代次的离线证明，不读取真实用户数据。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 use super::*;
@@ -1217,5 +1217,132 @@ fn cross_volume_fast_switch_restore_rollback_and_carry_history() {
         assert_eq!(fs::read(f.home.join(".claude/projects/p/a.jsonl")).unwrap(), b"history-a");
         assert_eq!(f.token(), "a-token");
         assert!(s.db.get("recovery").unwrap().is_none());
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+mod desktop_uuid {
+    use super::*;
+    fn config() -> &'static str {
+        #[cfg(windows)] { "AppData/Roaming/Claude/config.json" }
+        #[cfg(target_os = "macos")] { "Library/Application Support/Claude/config.json" }
+    }
+    fn login(f: &Fixture, id: &str) {
+        f.write(".claude.json", br#"{"projects":{}}"#);
+        f.write(config(), serde_json::to_vec(&serde_json::json!({"lastKnownAccountUuid":id,"theme":"dark"})).unwrap().as_slice());
+        f.write(".claude/.credentials.json", br#"{"claudeAiOauth":{"accessToken":"fixture"}}"#);
+    }
+    #[test]
+    fn desktop_uuid_reuses_named_slots_and_round_trips_distinct_accounts() {
+        let f = Fixture::new();
+        let p = Policy::default();
+        let r = Reporter::channel(None);
+        login(&f, "desktop-a");
+        let mut s = store::Store::open(&f.vault, &f.home).unwrap();
+        s.save_current("7自定义名称", &p, &r).unwrap();
+        let a = s.records()[0].id.clone();
+        s.save_current("7自定义名称", &p, &r).unwrap();
+        assert_eq!(s.records().len(), 1);
+        assert_eq!(s.records()[0].name, "7自定义名称");
+        login(&f, "desktop-b");
+        assert_eq!(catalog::workspace_id(&f.vault, &f.home, &s.db).unwrap(), None);
+        s.save_current("B", &p, &r).unwrap();
+        let b = s.records().into_iter().find(|row| row.id != a).unwrap().id;
+        for _ in 0..2 {
+            s.switch(&a, "B", &p, &r).unwrap();
+            assert_eq!(catalog::current_id(&f.vault, &f.home, &s.db).unwrap(), Some(a.clone()));
+            s.switch(&b, "A", &p, &r).unwrap();
+        }
+        assert_eq!(s.records().len(), 2);
+        assert_eq!(s.records().iter().find(|row| row.id == a).unwrap().name, "7自定义名称");
+    }
+    #[test]
+    fn desktop_uuid_code_metadata_has_priority_and_does_not_merge_namespaces() {
+        let f = Fixture::new();
+        login(&f, "same-uuid");
+        let key = [3; 32];
+        let desktop = catalog::live_key(&f.home, &key).unwrap().unwrap();
+        f.login("same-uuid", "org", "fixture");
+        let value: serde_json::Value = serde_json::from_slice(&fs::read(f.home.join(".claude.json")).unwrap()).unwrap();
+        let code = catalog::live_key(&f.home, &key).unwrap().unwrap();
+        assert_eq!(Some(code.clone()), catalog::account_key(&value, &key));
+        assert_ne!(code, desktop);
+        f.write(".claude.json", b"{}");
+        assert_eq!(catalog::live_key(&f.home, &key).unwrap(), Some(desktop));
+        let p = Policy::default();
+        let r = Reporter::channel(None);
+        let mut s = store::Store::open(&f.vault, &f.home).unwrap();
+        s.save_current("Desktop", &p, &r).unwrap();
+        f.login("same-uuid", "org", "fixture");
+        s.save_current("Code", &p, &r).unwrap();
+        f.write(".claude.json", b"{}");
+        s.save_current("Desktop", &p, &r).unwrap();
+        f.login("same-uuid", "org", "fixture-refreshed");
+        s.save_current("Code", &p, &r).unwrap();
+        assert_eq!(s.records().len(), 2);
+    }
+    #[test]
+    fn desktop_uuid_invalid_and_linked_configs_do_not_guess_accounts() {
+        let f = Fixture::new();
+        f.write(".claude.json", b"{}");
+        let key = [4; 32];
+        for data in [b"invalid".as_slice(), br#"{"lastKnownAccountUuid":" "}"#, br#"{"lastKnownAccountUuid":"bad\nvalue"}"#] {
+            f.write(config(), data);
+            assert_eq!(catalog::live_key(&f.home, &key).unwrap(), None);
+        }
+        #[cfg(unix)] {
+            fs::remove_file(f.home.join(config())).unwrap();
+            f.write("external.json", br#"{"lastKnownAccountUuid":"external"}"#);
+            std::os::unix::fs::symlink(f.home.join("external.json"), f.home.join(config())).unwrap();
+            assert_eq!(catalog::live_key(&f.home, &key).unwrap(), None);
+        }
+    }
+    #[test]
+    fn desktop_uuid_legacy_archive_backfills_from_saved_data_once() {
+        let f = Fixture::new();
+        login(&f, "saved-a");
+        let p = Policy::default();
+        let r = Reporter::channel(None);
+        let mut s = store::Store::open(&f.vault, &f.home).unwrap();
+        s.save_current("3旧名称", &p, &r).unwrap();
+        let row = s.records()[0].clone();
+        // 重封存为旧格式：归档和数据库都没有 Desktop 账号索引。
+        let mut stage = s.load(&row).unwrap();
+        stage.manifest.account_key = Some(String::new());
+        fs::write(stage.path.join("manifest.json"), serde_json::to_vec(&stage.manifest).unwrap()).unwrap();
+        let seal = codec::Seal::new(Vec::new(), &s.key).unwrap();
+        let encoder = compression::encode(seal).unwrap();
+        let mut tar = tar::Builder::new(encoder);
+        tar.append_path_with_name(stage.path.join("manifest.json"), "manifest.json").unwrap();
+        for entry in fs::read_dir(stage.path.join("data")).unwrap() {
+            let entry = entry.unwrap();
+            let target = PathBuf::from("data").join(entry.file_name());
+            if entry.path().is_dir() {
+                tar.append_dir_all(target, entry.path()).unwrap();
+            } else {
+                tar.append_path_with_name(entry.path(), target).unwrap();
+            }
+        }
+        let bytes = tar.into_inner().unwrap().finish().unwrap().finish().unwrap();
+        drop(stage);
+        fs::write(f.vault.join(&row.archive), &bytes).unwrap();
+        let verified = s.load(&row).expect("重封存旧归档必须先通过原生验收");
+        assert!(catalog::stage_key(&verified, &s.key).unwrap().is_some(), "旧归档应保留 Desktop UUID 字段");
+        drop(verified);
+        s.db.index(&row.id, "").unwrap();
+        s.db.set_flag("desktop_uuid_index_v1", false).unwrap();
+        drop(s);
+        login(&f, "live-b");
+        let mut s = store::Store::open(&f.vault, &f.home).unwrap();
+        assert!(s.records()[0].account_key.as_ref().is_some_and(|k| !k.is_empty()));
+        assert_eq!(catalog::current_id(&f.vault, &f.home, &s.db).unwrap(), None);
+        assert_eq!(fs::read(f.vault.join(&row.archive)).unwrap(), bytes);
+        login(&f, "saved-a");
+        assert_eq!(catalog::current_id(&f.vault, &f.home, &s.db).unwrap(), Some(row.id.clone()));
+        s.save_current("3旧名称", &p, &r).unwrap();
+        assert_eq!(s.records().len(), 1);
+        assert_eq!(s.records()[0].id, row.id);
+        assert_eq!(s.records()[0].name, "3旧名称");
+        assert!(s.db.flag("desktop_uuid_index_v1").unwrap());
     }
 }

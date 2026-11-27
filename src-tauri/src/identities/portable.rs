@@ -380,11 +380,8 @@ impl Store {
             source.path = self.home.join(source.path.strip_prefix(&origin).map_err(|_| invalid())?);
             if !crate::cleaner::identity::allowed(&self.home, source) { return Err(invalid()); }
         }
-        let account = m.sources.iter().position(|s| s.path == self.home.join(".claude.json")).map(|n| {
-            let file = imported.stage.path.join(format!("data/{n}"));
-            let value = serde_json::from_slice(&fs::read(file).map_err(problem)?).map_err(problem)?;
-            Ok::<_, String>(super::catalog::account_key(&value, &self.key))
-        }).transpose()?.flatten();
+        let account = super::catalog::stage_key(&imported.stage, &self.key)?;
+        let m = &mut imported.stage.manifest;
         m.account_key = Some(account.clone().unwrap_or_default());
         let generation = super::new_id()?;
         let pending = self.vault.join(format!(".pending-{generation}"));

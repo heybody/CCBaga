@@ -1,5 +1,5 @@
 {
-  "version": "0.2.50+local.29",
+  "version": "0.2.50+local.30",
   "build": {"beforeBuildCommand": "bun run build"},
   "bundle": {
     "macOS": {"signingIdentity": "-"},

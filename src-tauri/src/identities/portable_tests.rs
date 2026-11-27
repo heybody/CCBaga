@@ -1,5 +1,5 @@
 // [INPUT]: 可丢弃身份目录、合成令牌/密钥、认证迁移流和 SQLite 故障触发器。
-// [OUTPUT]: 同 OS 重定位/本机重封存、密码/成员/长度/认证拒绝、一次性文件选择与失败不覆写回归。
+// [OUTPUT]: Desktop UUID 导入重建索引/重复拒绝、同 OS 重定位/本机重封存、密码/成员/长度/认证拒绝、一次性文件选择与失败不覆写回归。
 // [POS]: portable 的离线攻防证明；不操作真实 Claude、钥匙串、浏览器或网络。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 use super::*;
@@ -254,4 +254,32 @@ fn oversized_declared_members_and_gnu_extension_are_rejected_before_payload_read
         };
         assert_eq!(error, expected);
     }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn desktop_uuid_import_rekeys_without_switching_and_rejects_duplicates() {
+    let origin = Fixture::new();
+    origin.write(".claude.json", b"{}");
+    #[cfg(windows)]
+    let config = "AppData/Roaming/Claude/config.json";
+    #[cfg(target_os = "macos")]
+    let config = "Library/Application Support/Claude/config.json";
+    origin.write(config, br#"{"lastKnownAccountUuid":"portable-desktop"}"#);
+    let r = Reporter::channel(None);
+    let mut source = Store::open(&origin.vault, &origin.home).unwrap();
+    source.save_current("Desktop", &Policy::default(), &r).unwrap();
+    let record = source.records()[0].clone();
+    let export = origin.root.join("desktop.bagapack");
+    source.export_pack(&export, PASSWORD, &record.id, &r).unwrap();
+    let bytes = fs::read(export).unwrap();
+    let destination = Fixture::new();
+    destination.login("existing", "org", "keep-live-token");
+    let target = Store::open(&destination.vault, &destination.home).unwrap();
+    let row = target.import_pack(read_pack(&bytes, PASSWORD, &destination.root).unwrap(), &r).unwrap();
+    assert_ne!(row.account_key, record.account_key);
+    assert!(row.account_key.as_ref().is_some_and(|key| !key.is_empty()));
+    assert_eq!(destination.token(), "keep-live-token");
+    assert!(target.import_pack(read_pack(&bytes, PASSWORD, &destination.root).unwrap(), &r).is_err());
+    assert_eq!(target.records().len(), 1);
 }
