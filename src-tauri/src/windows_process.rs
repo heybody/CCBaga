@@ -751,6 +751,10 @@ mod tests {
         }
         let _cleanup = Cleanup(root.clone(), logical.clone());
         let image = physical.join("4.23118.0/chrome-native-host.exe");
+        fs::write(&image, b"fixture").unwrap();
+        // 进程枚举返回实际映像路径；临时目录可能含 RUNNER~1 短名，
+        // 与解析 junction 后的长名不同。先按真实映像来源规范化测试文件。
+        let image = dunce::canonicalize(&image).unwrap();
         assert!(official_native_host(&image.to_string_lossy(), &logical));
         assert!(official_native_host(&image.to_string_lossy().to_uppercase().replace('\\', "/"), &logical));
         for relative in ["latest/chrome-native-host.exe", "4.23118.0.exe/chrome-native-host.exe", "4.23118.0/extra/chrome-native-host.exe", "4.23118.0/other.exe"] {

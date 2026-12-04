@@ -56,3 +56,5 @@ local.21：tray.rs 的 menu_rows 只给出行首与额度，layout 分平台排�
 local.26：Windows 额度不再假定快捷键列内部天然等宽；tray_windows.rs 按实际整段绘制宽度补齐空白，覆盖 0/9/10/20/99/100% 与 5h/7d 的原生字体回归。Native Host 使用官方逻辑根和其 canonical 实际根校验路径，保持用户 SID、精确版本/文件名、创建时间及原句柄核验；仅当前用户的官方连接器可被结束。
 
 local.28：main.rs 注册 identities_open_claude，固定目标启动 Claude Desktop，不执行身份切换。
+
+local.31：跨盘 Native Host 测试创建并规范化模拟映像文件，以实际路径比对 junction 目标，兼容临时目录短名；生产识别规则不变。
