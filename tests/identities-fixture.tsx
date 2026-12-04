@@ -5,7 +5,7 @@
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import {createRoot} from 'react-dom/client';
-import {mockIPC} from '@tauri-apps/api/mocks';
+import {mockIPC,mockWindows} from '@tauri-apps/api/mocks';
 import {MotionRoot,TooltipProvider} from 'cromma-ui';
 import {IdentityPanel} from '../src/identities';
 import {defaultPolicy,type IdentityState} from '../src/identity-model';
@@ -49,11 +49,12 @@ const fixture={commands,state,residue,transfer,get identityReads(){return identi
  },
 };
 Object.assign(window,{identityFixture:fixture});
+mockWindows('main');
 mockIPC((command,args:any)=>{
  if(!['identities_read','claude_cli_read','ui_language_read','plugin:app|version','local_update_check','tray_identities_set'].includes(command))commands.push({command,args});
  if(deferred.delete(command))return new Promise((resolve,reject)=>pending.push({command,args,resolve,reject,index:0}));
  return execute(command,args);
-});
+},{shouldMockEvents:true});
 function execute(command:string,args:any){
  if(command==='plugin:event|listen')return 1;
  if(command==='plugin:event|unlisten')return;

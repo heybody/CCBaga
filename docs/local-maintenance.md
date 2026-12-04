@@ -1,3 +1,9 @@
+# local.31 进入窗口自动刷新（2026-12-04）
+
+保留启动时读取与原有 10 秒/隐藏每分钟轮询，补充 Tauri 原生窗口获得焦点和 WebView 重新可见时立即静默重读，兼容从托盘打开及切回窗口。运行状态、身份列表、本地额度与采样时间一起更新，托盘随状态同步；多个进入信号共用在途请求，确认/操作期间跳过，组件卸载后释放事件并丢弃返回结果。额度仍是 Claude Desktop 已采集的本地样本，不主动请求远端额度。
+
+mbp：TypeScript/Vite 构建、前端回归和已连接 Chrome 的 5 项专项 UI 检查通过（虚构 IPC，覆盖三种进入信号、并发合并、确认期间跳过）；macOS local.31 候选包构建、版本及 codesign 严格签名校验通过，尚未安装/重启，Windows 实机未验证。保留 local.30 的 Desktop UUID 识别变更。
+
 # local.30 Desktop-only 账号识别（2026-11-27）
 
 在 Code 账号元数据缺失时，以 Desktop config.json 的 lastKnownAccountUuid 建立独立命名空间的本机 HMAC 索引。同一 Desktop 账号保存/切换复用槽位并保留自定义名称，不同 UUID 独立保存。Code 账号信息仍优先；Code 与 Desktop 索引不自动合并，同一账号在两种登录状态下可分别有一个槽位。

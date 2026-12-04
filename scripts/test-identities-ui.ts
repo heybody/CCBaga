@@ -42,6 +42,45 @@ try{
  assert.equal(await page.getByText(/浏览器未能重开|关联浏览器|browser fingerprint/i).count(),0);
  assert.equal(await page.evaluate(()=>Object.keys((window as any).identityFixture.state).some(key=>key.startsWith('browser'))),false);checks++;
 
+ // ----- 进入窗口：原生焦点、WebView 焦点、重新可见都立即更新状态和额度 -----
+ const refreshOriginal=await page.evaluate(()=>structuredClone((window as any).identityFixture.state));
+ for(const trigger of ['native','web','visible']){
+  const value=trigger==='native'?73:trigger==='web'?74:75;
+  await page.evaluate(async({trigger,value})=>{
+   const f=(window as any).identityFixture;
+   Object.assign(f.state,{running:false,main_running:false,processes:[]});
+   f.state.current.usage.five_hour=value;
+   if(trigger==='native'){
+    const {emit}=await import('/node_modules/@tauri-apps/api/event.js');
+    await emit('tauri://focus');
+   }else if(trigger==='web')window.dispatchEvent(new Event('focus'));
+   else document.dispatchEvent(new Event('visibilitychange'));
+  },{trigger,value});
+  await page.getByRole('button',{name:'Claude 未运行',exact:true}).waitFor();
+  await page.locator('.slot.active .slot-usage').getByText(`${value}%`,{exact:true}).waitFor();checks++;
+ }
+ // 同时收到多个进入信号，只允许一个静默读取请求在途。
+ await page.evaluate(()=>{
+  const f=(window as any).identityFixture;f.defer('identities_read');
+  window.dispatchEvent(new Event('focus'));window.dispatchEvent(new Event('focus'));
+  document.dispatchEvent(new Event('visibilitychange'));
+ });
+ assert.deepEqual(await page.evaluate(()=>(window as any).identityFixture.pending),['identities_read']);
+ await page.evaluate(()=>{const f=(window as any).identityFixture;f.state.main_running=true;f.release('identities_read');});
+ await page.getByRole('button',{name:'Claude 运行中',exact:true}).waitFor();checks++;
+ // 确认操作期间不刷新；关闭确认后再次进入恢复正常刷新。
+ await page.getByRole('button',{name:'Claude 运行中',exact:true}).click();
+ const readsWhileReview=await page.evaluate(()=>(window as any).identityFixture.identityReads);
+ await page.evaluate(async()=>{
+  const {emit}=await import('/node_modules/@tauri-apps/api/event.js');
+  await emit('tauri://focus');window.dispatchEvent(new Event('focus'));
+  document.dispatchEvent(new Event('visibilitychange'));
+ });
+ assert.equal(await page.evaluate(()=>(window as any).identityFixture.identityReads),readsWhileReview);
+ await page.getByRole('alertdialog').getByRole('button',{name:'取消',exact:true}).click();checks++;
+ await page.evaluate(original=>{Object.assign((window as any).identityFixture.state,original);window.dispatchEvent(new Event('focus'));},refreshOriginal);
+ await page.locator('.slot.active .slot-usage').getByText('32%',{exact:true}).waitFor();
+
  // ----- 额度过期：当前身份提示去 Claude 更新，Claude 未运行时改提示打开；其他身份只变灰 -----
  const setUsage=(age:number,running:boolean)=>page.evaluate(([age,running])=>{const s=(window as any).identityFixture.state;s.current.usage.sampled_at=Date.now()-(age as number);s.summaries[Object.keys(s.summaries)[1]].usage.sampled_at=Date.now()-(age as number);s.main_running=running;},[age,running]);
  const usageBefore=await page.evaluate(()=>{const s=(window as any).identityFixture.state;return [s.current.usage.sampled_at,s.summaries[Object.keys(s.summaries)[1]].usage.sampled_at];});

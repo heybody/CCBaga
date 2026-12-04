@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 原生身份命令、保留策略、共享确认窗/进度、文件残留与 CLI 维护、定制版更新、界面语言与本机动效开关。
+ * [INPUT]: 原生身份命令、窗口焦点/页面可见事件、保留策略、共享确认窗/进度、文件残留与 CLI 维护、定制版更新、界面语言与本机动效开关。
  * [OUTPUT]: 深色紧凑切换器：标题栏（更新提示/刷新/残留/设置）、身份插槽列表（当前身份高亮、点击行在原地展开切换确认、⋯ 菜单备份/重命名/删除）、底部切换选项与工作区保留抽屉、顶部状态确认打开/关闭 Claude、切换完成仅提示结果；设置/残留/保留/说明以侧滑抽屉呈现，键盘 ↑↓/Enter/1–9/Esc。
  * [POS]: 身份管理 GUI；只呈现脱敏元数据，身份正文留在原生保险库；切换/备份/恢复的结束进程确认按用户偏好默认勾选，仍需点击执行，永久删除保留默认聚焦取消的 AlertDialog；不提供浏览器联动与导入导出入口，无浏览器 B 联动。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -124,14 +124,27 @@ export function IdentityPanel({onBusy, initialEmpty=false}: {onBusy?: (busy:bool
  useEffect(()=>{
   if(trayEntries)void invoke('tray_identities_set',{entries:JSON.parse(trayEntries)}).catch(()=>{});
  },[trayEntries]);
- // ----- Claude 退出不会通知本程序：定时与窗口获得焦点时静默重读；隐藏时降到每分钟，有任务时跳过 -----
+ // ----- 进入窗口即静默重读运行状态与本地额度；兼容原生焦点与 WebView 可见事件 -----
  const quiet=useRef(false);quiet.current=locked||loading;
  useEffect(()=>{
-  let tick=0;
-  const refresh=()=>{if(!quiet.current)void invoke<IdentityState>('identities_read').then(next=>{if(!quiet.current){setState(next);setNow(Date.now());}}).catch(()=>{});};
+  let tick=0,inFlight=false,gone=false;
+  let stopFocus:(()=>void)|undefined;
+  const refresh=async()=>{
+   if(gone||quiet.current||inFlight)return;
+   inFlight=true;
+   try{
+    const next=await invoke<IdentityState>('identities_read');
+    if(!gone&&!quiet.current){setState(next);setNow(Date.now());}
+   }catch{/* 静默刷新失败时保留现有状态，手动刷新仍显示错误。 */}
+   finally{inFlight=false;}
+  };
+  const visible=()=>{if(!document.hidden)void refresh();};
   const timer=setInterval(()=>{tick++;if(!document.hidden||tick%6===0)refresh();},10000);
   window.addEventListener('focus',refresh);
-  return()=>{clearInterval(timer);window.removeEventListener('focus',refresh);};
+  document.addEventListener('visibilitychange',visible);
+  void getCurrentWindow().onFocusChanged(({payload:focused})=>{if(focused)void refresh();})
+   .then(off=>{if(gone)off();else stopFocus=off;}).catch(()=>{});
+  return()=>{gone=true;clearInterval(timer);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',visible);stopFocus?.();};
  },[]);
  useEffect(()=>{
   let stop:(()=>void)|undefined,gone=false;
