@@ -1,5 +1,5 @@
 // [INPUT]: 虚构 UUID/组织/凭据、隔离文件系统和归档格式。
-// [OUTPUT]: Desktop UUID 去重/旧索引迁移/Code 优先及异常回退、A/B 往返去重、刷新凭据覆盖、跨组织隔离、旧版迁移与覆盖故障、Windows 双卷切换/回滚/会话合并、普通日志大小写与父目录边界、缓存占用时部分挪动回填、新 Windows 资料目录/回滚/Cowork 保留、个人设置和共享代理保留回归。
+// [OUTPUT]: macOS Cache.noindex 新旧归档、快慢切换、回滚/崩溃恢复与链接拒绝； Desktop UUID 去重/旧索引迁移/Code 优先及异常回退、A/B 往返去重、刷新凭据覆盖、跨组织隔离、旧版迁移与覆盖故障、Windows 双卷切换/回滚/会话合并、普通日志大小写与父目录边界、缓存占用时部分挪动回填、新 Windows 资料目录/回滚/Cowork 保留、个人设置和共享代理保留回归。
 // [POS]: 账号匹配与不可变归档代次的离线证明，不读取真实用户数据。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 use super::*;
@@ -1345,4 +1345,116 @@ mod desktop_uuid {
         assert_eq!(s.records()[0].name, "3旧名称");
         assert!(s.db.flag("desktop_uuid_index_v1").unwrap());
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_cache_noindex_old_archive_switch_backup_and_recovery() {
+    use std::os::unix::fs::symlink;
+    for fast in [false, true] {
+        let f = Fixture::new();
+        let r = Reporter::channel(None);
+        let p = Policy::default();
+        let cache = f.home.join("Library/Application Support/Claude/Cache");
+        let actual = cache.with_file_name("Cache.noindex");
+        let mut s = store::Store::open(&f.vault, &f.home).unwrap();
+        s.db.set_flag("fast_archive", fast).unwrap();
+        // 先生成旧布局归档（包括快速模式的旧 .plain 数据）。
+        f.login("A", "one", "a-token");
+        f.write("Library/Application Support/Claude/Cache/data", b"a-cache");
+        f.write(".claude/history.jsonl", b"a-history");
+        s.switch("empty", "A", &p, &r).unwrap();
+        let a = s.records()[0].id.clone();
+        symlink("Cache.noindex", &cache).unwrap();
+        // 目标不存在的合法别名可以往返空身份。
+        assert!(crate::cleaner::identity::sources(&f.home, &p).is_ok());
+        f.login("B", "one", "b-token");
+        f.write("Library/Application Support/Claude/Cache.noindex/data", b"b-cache");
+        f.write(".claude/history.jsonl", b"b-history");
+        let sources = crate::cleaner::identity::sources(&f.home, &p).unwrap();
+        assert_eq!(sources.iter().filter(|s| s.path == actual).count(), 1);
+        assert!(!sources.iter().any(|s| s.path == cache));
+        // 原地备份读取真实目录但不改变链接或工作区。
+        let (_, stage) = s.save("B backup", &p, &r).unwrap();
+        assert_eq!(fs::read(cache.join("data")).unwrap(), b"b-cache");
+        drop(stage);
+        s.switch(&a, "B", &p, &r).unwrap();
+        let b = s.records().into_iter().find(|row| row.id != a).unwrap().id;
+        assert_eq!(fs::read(actual.join("data")).unwrap(), b"a-cache");
+        assert_eq!(f.token(), "a-token");
+        assert_eq!(fs::read(f.home.join(".claude/history.jsonl")).unwrap(), b"a-history");
+        assert_eq!(fs::read_link(&cache).unwrap(), PathBuf::from("Cache.noindex"));
+        s.fail_after_clear = true;
+        assert!(s.switch(&b, "A", &p, &r).is_err());
+        s.fail_after_clear = false;
+        assert_eq!(fs::read(cache.join("data")).unwrap(), b"a-cache");
+        assert_eq!(f.token(), "a-token");
+        assert!(s.db.get("recovery").unwrap().is_none());
+        s.switch(&b, "A", &p, &r).unwrap();
+        assert_eq!(fs::read(cache.join("data")).unwrap(), b"b-cache");
+        assert_eq!(f.token(), "b-token");
+        // 模拟中途退出，重新打开保险库再恢复。
+        let (saved, stage) = s.save_switch("B", &p, &r, fast).unwrap();
+        s.db.pending(&saved, &a).unwrap();
+        let selected = store::Store::selected(&stage, &p);
+        s.park(&stage, &selected, &r).unwrap();
+        s.clear(&selected, &r, "clear").unwrap();
+        drop(stage);
+        drop(s);
+        let mut s = store::Store::open(&f.vault, &f.home).unwrap();
+        s.recover("恢复前状态", &r).unwrap();
+        assert_eq!(fs::read(cache.join("data")).unwrap(), b"b-cache");
+        assert_eq!(f.token(), "b-token");
+        assert_eq!(fs::read(f.home.join(".claude/history.jsonl")).unwrap(), b"b-history");
+        s.switch("empty", "B", &p, &r).unwrap();
+        assert!(!actual.exists());
+        assert!(cache.is_symlink());
+        s.switch(&b, "empty", &p, &r).unwrap();
+        assert_eq!(fs::read(cache.join("data")).unwrap(), b"b-cache");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_cache_noindex_rejects_other_links_and_preserves_policy() {
+    use std::os::unix::fs::symlink;
+    use crate::cleaner::identity;
+    let f = Fixture::new();
+    let cache = f.home.join("Library/Application Support/Claude/Cache");
+    let actual = cache.with_file_name("Cache.noindex");
+    f.write("Library/Application Support/Claude/Cache.noindex/data", b"cache");
+    for target in [PathBuf::from("../elsewhere"), actual.clone(), PathBuf::from("Other")] {
+        symlink(target, &cache).unwrap();
+        assert!(identity::sources(&f.home, &Policy::default()).is_err());
+        fs::remove_file(&cache).unwrap();
+    }
+    symlink("Cache.noindex", &cache).unwrap();
+    let mut keep = Policy::default();
+    keep.cache = true;
+    assert!(!identity::sources(&f.home, &keep).unwrap().iter().any(|s| s.category == "cache"));
+    fs::remove_dir_all(&actual).unwrap();
+    symlink(&f.root, &actual).unwrap();
+    assert!(identity::sources(&f.home, &Policy::default()).is_err());
+    fs::remove_file(&actual).unwrap();
+    private::write(&actual, b"not-directory").unwrap();
+    assert!(identity::sources(&f.home, &Policy::default()).is_err());
+    fs::remove_file(&actual).unwrap();
+    // 父目录重定向仍拒绝。
+    let desktop = cache.parent().unwrap();
+    let moved = desktop.with_file_name("Claude-moved");
+    fs::rename(desktop, &moved).unwrap();
+    symlink(&moved, desktop).unwrap();
+    assert!(identity::sources(&f.home, &Policy::default()).is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "需显式指定 CCBAGA_READONLY_HOME；仅执行真实路径只读预检"]
+fn macos_cache_noindex_readonly_preflight() {
+    let home = PathBuf::from(std::env::var_os("CCBAGA_READONLY_HOME").expect("需显式指定只读检查目录"));
+    let sources = crate::cleaner::identity::sources(&home, &Policy::default()).unwrap();
+    let actual = home.join("Library/Application Support/Claude/Cache.noindex");
+    assert_eq!(sources.iter().filter(|s| s.path == actual).count(), 1);
+    assert!(!sources.iter().any(|s| s.path == actual.with_file_name("Cache")));
+    println!("只读预检通过，来源数：{}，缓存真实路径仅出现一次。", sources.len());
 }

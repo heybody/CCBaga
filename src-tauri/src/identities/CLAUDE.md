@@ -45,3 +45,5 @@ local.27：文件预检/创建/恢复共用固定 Claude MSIX LocalCache 到当�
 local.28：identities_open_claude 与身份事务互斥，未完成恢复时拒绝启动；macOS 按固定 Bundle ID 打开，Windows 使用系统注册的 claude:// 协议，不接收自定义目标。
 
 local.30：Desktop-only 同 UUID 更新原槽位，不同 UUID 独立；不使用未随身份恢复的组织字段。Code 与 Desktop 索引分开，不凭部分元数据合并；历史重复卡片不自动删除。兼容导入以接收端密钥重建相同索引。
+
+local.32：macOS 仅接受 Claude/Cache 到同目录 Cache.noindex 的固定相对链接，真实目录参与快慢备份与切换，保留链接；旧 Cache 归档在清除/恢复/移动时统一映射。隔离回归覆盖新旧混用、空身份、故障回滚、重开恢复及其他链接拒绝。

@@ -1,5 +1,5 @@
 // [INPUT]: SQLite 目录、用户策略、白名单源、已验收归档代次、认证加密与平台凭据桥。
-// [OUTPUT]: 跨卷历史文件先复制落盘再移除暂存； 缓存移动路径/系统错误/回滚诊断，不改工作区/浏览器选择的原地备份、先暂存后切换、缓存部分挪动失败原路回填、持久恢复记录、原位配置合并、恢复文件不要求已有父目录属于本人、显式删除与真实阶段进度；旧归档瞬态锁不恢复。
+// [OUTPUT]: macOS 固定缓存别名在清除/恢复/移动前统一解析； 跨卷历史文件先复制落盘再移除暂存； 缓存移动路径/系统错误/回滚诊断，不改工作区/浏览器选择的原地备份、先暂存后切换、缓存部分挪动失败原路回填、持久恢复记录、原位配置合并、恢复文件不要求已有父目录属于本人、显式删除与真实阶段进度；旧归档瞬态锁不恢复。
 // [POS]: 身份的文件事务；SQLite 与文件系统由恢复日志协调，不能假装是同一原子事务。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 use super::{
@@ -256,6 +256,8 @@ impl Store {
             Some(sources.len()),
         );
         for (index, (_, source)) in sources.iter().enumerate() {
+            let resolved = identity::resolve_source(&self.home, source)?;
+            let source = &resolved;
             self.stopped()?;
             if !identity::allowed(&self.home, source) {
                 return Err("身份路径超出允许范围。".into());
@@ -308,6 +310,8 @@ impl Store {
             Some(sources.len()),
         );
         for (index, (n, source)) in sources.iter().enumerate() {
+            let resolved = identity::resolve_source(&self.home, source)?;
+            let source = &resolved;
             self.stopped()?;
             private::parents(source.path.parent().unwrap())?;
             if source.path.exists() {
@@ -491,6 +495,8 @@ impl Store {
     /// 可重入：工作区已没有或 .plain 里已有时跳过，回滚与崩溃恢复都靠它把数据挪回原主人。
     pub(super) fn park(&self, stage: &Stage, sources: &[(usize, Source)], reporter: &Reporter) -> Result<(), String> {
         for (n, source) in sources {
+            let resolved = identity::resolve_source(&self.home, source)?;
+            let source = &resolved;
             if !stage.is_plain(*n) {
                 continue;
             }

@@ -1,5 +1,5 @@
 // [INPUT]: Cleaner 白名单、共享 Code 登录键常量、完整目录快照、用户保留策略与 JSON 配置。
-// [OUTPUT]: Desktop OAuth缓存/账号标识按字段暂存与恢复；受限身份目标、Windows 普通叶节点大小写兼容与受限商店重定向、逐来源路径诊断、独立于当前磁盘发现的根目录备份许可、窄配置提取/清空/恢复、保留策略与桌面身份元数据检测、进程结果和瞬态锁分类；不自动删除锁。
+// [OUTPUT]: Desktop OAuth缓存/账号标识按字段暂存与恢复；受限身份目标、Windows 普通叶节点大小写兼容与受限商店重定向、逐来源路径诊断、macOS 固定 Cache.noindex 别名兼容、独立于当前磁盘发现的根目录备份许可、窄配置提取/清空/恢复、保留策略与桌面身份元数据检测、进程结果和瞬态锁分类；不自动删除锁。
 // [POS]: 身份保险库复用原有路径边界；不扫描项目源码、Shell 或系统代理配置。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 use super::*;
@@ -138,6 +138,14 @@ fn definitions(root: &Path, policy: &Policy) -> Vec<Source> {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    if !policy.cache {
+        result.push(Source {
+            path: root.join("Library/Application Support/Claude/Cache.noindex"),
+            category: "cache".into(),
+            keys: Vec::new(),
+        });
+    }
     result.sort_by(|a, b| a.path.cmp(&b.path));
     result.dedup_by(|a, b| a.path == b.path);
     result
@@ -161,12 +169,47 @@ fn canonical_source(path: &Path) -> bool {
     }
     false
 }
+// 只解析 Claude 的固定相对缓存别名；保留链接本身，空身份允许目标暂时不存在。
+// 旧归档的 Cache 来源也在实际操作前通过同一入口映射，不改写归档。
+pub(crate) fn resolve_source(root: &Path, source: &Source) -> Result<Source, String> {
+    #[cfg(target_os = "macos")]
+    if source.category == "cache" && source.keys.is_empty()
+        && source.path == root.join("Library/Application Support/Claude/Cache")
+        && fs::symlink_metadata(&source.path).is_ok_and(|m| m.file_type().is_symlink())
+    {
+        let parent = source.path.parent().unwrap();
+        crate::identities::private::parents(parent)?;
+        if !canonical_source(parent)
+            || fs::read_link(&source.path).map_err(|e| e.to_string())? != Path::new("Cache.noindex")
+        {
+            return Err("Claude 缓存链接不符合固定同目录布局。".into());
+        }
+        let mut resolved = source.clone();
+        resolved.path = parent.join("Cache.noindex");
+        match fs::symlink_metadata(&resolved.path) {
+            Ok(meta) => {
+                if linked(&meta) || !meta.is_dir() || !canonical_source(&resolved.path) {
+                    return Err("Claude 缓存链接目标必须是同目录普通文件夹。".into());
+                }
+                crate::identities::private::safe(&resolved.path)?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        return Ok(resolved);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = root;
+    Ok(source.clone())
+}
 pub(crate) fn sources(root: &Path, policy: &Policy) -> Result<Vec<Source>, String> {
     sources_reported(root, policy, None)
 }
 pub(crate) fn sources_reported(root: &Path, policy: &Policy, reporter: Option<&crate::progress::Reporter>) -> Result<Vec<Source>, String> {
     let mut result = Vec::new();
-    for mut source in definitions(root, policy) {
+    for source in definitions(root, policy) {
+        let mut source = resolve_source(root, &source)?;
+        if result.iter().any(|s: &Source| s.path == source.path) { continue; }
         let meta = match fs::symlink_metadata(&source.path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
