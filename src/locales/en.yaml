@@ -1352,6 +1352,7 @@
 "已切换到空身份": "Switched to the empty identity"
 "进程状态未知": "Process status unknown"
 "Claude 运行中": "Claude running"
+"正在关闭 Claude": "Closing Claude…"
 "Claude 未运行": "Claude not running"
 "把当前身份原地加密写入保险库；当前工作区与登录保持不变。": "Encrypt the current identity into the vault in place. Your workspace and sign-in stay as they are."
 "先存下现状，再恢复上一次未完成切换前的身份。": "Saves the current state first, then restores the identity from before the unfinished switch."

@@ -217,7 +217,7 @@ pub async fn identities_stop(
     webview: tauri::Webview,
     confirmed: Option<bool>,
     on_progress: Option<tauri::ipc::JavaScriptChannelId>,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     if confirmed != Some(true) {
         return Err("未明确同意结束 Claude 进程；未执行操作。".into());
     }
@@ -234,12 +234,12 @@ pub async fn identities_stop(
             Ok(count) => reporter.log("stop", "ok", "Claude 进程已结束。", *count, Some(*count)),
             Err(error) => reporter.log("stop", "error", error, 0, None),
         }
-        result
+        // stop_processes 已核验进程退出，后台服务需单独读取。
+        result.map(|_| crate::cleaner::background_services())
     })
     .await
     .map_err(|_| "结束进程被中断，请刷新。".to_string())
-    .and_then(|r| r)
-    .map(|_| ());
+    .and_then(|r| r);
     cleaner.leave();
     result
 }

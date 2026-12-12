@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 隔离 Playwright、真实身份页与可延期 IPC/官方 Channel 回调样本。
- * [OUTPUT]: 列表下方真实事件进度、未知总量、稳定阶段百分比、失败去重与回滚原因保留的 DOM 验收。
+ * [OUTPUT]: 切换期间顶部进程状态及时更新、列表下方真实事件进度、未知总量、稳定阶段百分比、失败去重与回滚原因保留的 DOM 验收。
  * [POS]: 身份操作动画的数据来源证明；测试显式释放事件，不造时间进度、不截图或调用原生。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -29,11 +29,22 @@ export async function testIdentityOperation(browser:Browser,base:string) {
   const operation=page.locator('.identity-operation');
   const stages=()=>operation.locator('.identity-operation-step').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-stage')));
   assert.equal(await operation.count(),0);
-  await page.evaluate(()=>(window as any).identityFixture.defer('identities_stop','identities_switch'));
+  const beforeSwitch=await page.evaluate(()=>{
+   const fixture=(window as any).identityFixture;
+   fixture.defer('identities_read','identities_stop','identities_switch');
+   window.dispatchEvent(new Event('focus'));
+   fixture.state.services=['CoworkVMService'];
+   return structuredClone(fixture.state);
+  });
+  await pending(page,'identities_read');
   await page.getByRole('button',{name:'切换到 空身份',exact:true}).click();
  await page.getByRole('checkbox',{name:/我已保存任务，同意结束 Claude 进程|I have saved my work and agree to end Claude processes/,exact:true}).check();
   await page.locator('.slot-confirm').getByRole('button',{name:'结束进程、暂存并切换',exact:true}).click();
   await pending(page,'identities_stop');await operation.waitFor();
+  const processStatus=page.locator('.ccd-running');
+  await page.getByRole('button',{name:'正在关闭 Claude',exact:true}).waitFor();
+  assert.equal(await processStatus.isDisabled(),true);
+  assert.equal(await processStatus.evaluate(node=>node.classList.contains('on')),false);checks++;
   assert.equal(await operation.evaluate(node=>node.previousElementSibling?.classList.contains('ccd-list-wrap')),true);
   const bar=operation.getByRole('progressbar');
   assert.equal(await bar.getAttribute('aria-valuenow'),null);
@@ -44,6 +55,8 @@ export async function testIdentityOperation(browser:Browser,base:string) {
   await operation.getByText('fixture closing Claude').first().waitFor();
   assert.deepEqual(await stages(),['identity','stop']);
   await release(page,'identities_stop');await pending(page,'identities_switch');
+  await page.getByRole('button',{name:'Claude 有残留',exact:true}).waitFor();
+  assert.equal(await processStatus.isDisabled(),true);checks++;
   await emit(page,'identities_switch',{stage:'archive',message:'fixture archiving 1 of 4',current:1,total:4});
   await operation.getByText('fixture archiving 1 of 4').first().waitFor();
   assert.equal(await bar.getAttribute('aria-valuenow'),'25');
@@ -57,13 +70,30 @@ export async function testIdentityOperation(browser:Browser,base:string) {
   assert.deepEqual(await stages(),['identity','stop','archive','write']);
   await release(page,'identities_switch');
   await page.waitForFunction(()=>(window as any).identityFixture.state.active==='empty');
+  await page.locator('.ccd-running:enabled').waitFor();
+  await page.evaluate(beforeSwitch=>{
+   const fixture=(window as any).identityFixture;
+   const current=structuredClone(fixture.state);
+   // 模拟切换之前采集的快照在切换提交后才送达 WebView。
+   Object.assign(fixture.state,beforeSwitch);
+   fixture.release('identities_read');
+   Object.assign(fixture.state,current);
+  },beforeSwitch);
+  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  assert.equal(await processStatus.innerText(),'Claude 有残留');
+  assert.equal(await page.locator('.slot.active').getAttribute('data-slot'),'empty');checks++;
 
   // ----- 暂存身份同样进入列表下方进度，并仅在完整命令结束后完成 -----
-  await page.evaluate(()=>(window as any).identityFixture.defer('identities_switch'));
+  await page.evaluate(()=>{
+   const fixture=(window as any).identityFixture;
+   fixture.state.services=[];
+   fixture.defer('identities_switch');
+  });
   await page.getByRole('button',{name:'切换到 Identity 3',exact:true}).click();
  await page.getByRole('checkbox',{name:/我已保存任务，同意结束 Claude 进程|I have saved my work and agree to end Claude processes/,exact:true}).check();
   await page.locator('.slot-confirm').getByRole('button',{name:'结束进程、暂存并切换',exact:true}).click();
   await pending(page,'identities_switch');
+  await page.getByRole('button',{name:'Claude 未运行',exact:true}).waitFor();checks++;
   await emit(page,'identities_switch',{stage:'restore',message:'fixture restoring saved identity',current:2,total:8});
   await operation.getByText('fixture restoring saved identity').first().waitFor();
   assert.equal(await bar.getAttribute('aria-valuenow'),'25');

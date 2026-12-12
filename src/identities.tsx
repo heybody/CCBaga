@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 原生身份命令、窗口焦点/页面可见事件、保留策略、共享确认窗/进度、文件残留与 CLI 维护、定制版更新、界面语言与本机动效开关。
+ * [INPUT]: 原生身份命令及结束进程后的服务状态、窗口焦点/页面可见事件、保留策略、共享确认窗/进度、文件残留与 CLI 维护、定制版更新、界面语言与本机动效开关。
  * [OUTPUT]: 深色紧凑切换器：标题栏（更新提示/刷新/残留/设置）、身份插槽列表（当前身份高亮、点击行在原地展开切换确认、⋯ 菜单备份/重命名/删除）、底部切换选项与工作区保留抽屉、顶部状态确认打开/关闭 Claude、切换完成仅提示结果；设置/残留/保留/说明以侧滑抽屉呈现，键盘 ↑↓/Enter/1–9/Esc。
  * [POS]: 身份管理 GUI；只呈现脱敏元数据，身份正文留在原生保险库；切换/备份/恢复的结束进程确认按用户偏好默认勾选，仍需点击执行，永久删除保留默认聚焦取消的 AlertDialog；不提供浏览器联动与导入导出入口，无浏览器 B 联动。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -59,6 +59,8 @@ export function IdentityPanel({onBusy, initialEmpty=false}: {onBusy?: (busy:bool
  const [now,setNow]=useState(Date.now);
  const [policy,setPolicy]=useState({...defaultPolicy});
  const [loading,setLoading]=useState(true), [busy,setBusy]=useState(false), [cliBusy,setCliBusy]=useState(false);
+ const [stopping,setStopping]=useState(false);
+ const readRevision=useRef(0);
  const [residueBusy,setResidueBusy]=useState(false),[residueRevision,setResidueRevision]=useState(0);
  const [error,setError]=useState('');
  const [stopAccepted,setStopAccepted]=useState(true);
@@ -132,9 +134,10 @@ export function IdentityPanel({onBusy, initialEmpty=false}: {onBusy?: (busy:bool
   const refresh=async()=>{
    if(gone||quiet.current||inFlight)return;
    inFlight=true;
+   const revision=readRevision.current;
    try{
     const next=await invoke<IdentityState>('identities_read');
-    if(!gone&&!quiet.current){setState(next);setNow(Date.now());}
+    if(!gone&&!quiet.current&&revision===readRevision.current){setState(next);setNow(Date.now());}
    }catch{/* 静默刷新失败时保留现有状态，手动刷新仍显示错误。 */}
    finally{inFlight=false;}
   };
@@ -165,6 +168,7 @@ export function IdentityPanel({onBusy, initialEmpty=false}: {onBusy?: (busy:bool
   document.addEventListener('pointerdown',close);return()=>document.removeEventListener('pointerdown',close);
  },[menu]);
  async function read(invalidateResidue=true) {
+  readRevision.current++;
   setLoading(true);
   try {
    const next=await invoke<IdentityState>('identities_read');
@@ -194,7 +198,12 @@ export function IdentityPanel({onBusy, initialEmpty=false}: {onBusy?: (busy:bool
   setStopAccepted(true);setShowProcesses(false);setMenu(null);setToast(null);setReview(target);setError('');
  }
  async function stop() {
-  await invoke('identities_stop',{confirmed:stopAccepted,onProgress:activity.channel()});
+  readRevision.current++;
+  setStopping(true);
+  try {
+   const services=await invoke<IdentityState['services']>('identities_stop',{confirmed:stopAccepted,onProgress:activity.channel()});
+   setState(old=>old&&{...old,running:false,main_running:false,processes:[],processes_truncated:false,services});
+  } finally {setStopping(false);}
  }
  async function runClaudeAction() {
   if(!claudeAction||busy||(claudeAction!=='open'&&!stopAccepted))return;
@@ -272,8 +281,9 @@ export function IdentityPanel({onBusy, initialEmpty=false}: {onBusy?: (busy:bool
  }
  const carry=state?.options?.carry_sessions??false;
  const fast=state?.options?.fast_archive??false;
- const residual=!!state?.processes&&!state.main_running&&(state.processes.length>0||state.services.length>0);
- const running=loading?t('检查中'):state?.processes==null?t('进程状态未知'):state.main_running?t('Claude 运行中'):residual?t('Claude 有残留'):t('Claude 未运行');
+ const mainRunning=!loading&&!stopping&&state?.processes!=null&&state.main_running;
+ const residual=!loading&&!stopping&&!!state?.processes&&!state.main_running&&(state.processes.length>0||state.services.length>0);
+ const running=stopping?t('正在关闭 Claude'):loading?t('检查中'):state?.processes==null?t('进程状态未知'):mainRunning?t('Claude 运行中'):residual?t('Claude 有残留'):t('Claude 未运行');
  const date=(value:number)=>new Date(value).toLocaleString(locale==='zh'?'zh-CN':'en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
  const confirmTitle=(target:Target)=>target==='recovery'?t('恢复原身份'):target==='save'?t(active?'更新当前身份备份':'保存当前身份备份'):target==='empty'?t('切换到空身份'):t('切换身份');
  const confirmTitle2=(target:Target)=>target==='recovery'||target==='save'?confirmTitle(target):t('切换到 {v0}',{v0:target==='empty'?t('空身份'):target.name});
@@ -359,7 +369,7 @@ export function IdentityPanel({onBusy, initialEmpty=false}: {onBusy?: (busy:bool
  <section className="ccd" data-motion={motionSetting.active?'on':'off'} onKeyDown={keys}>
   <div className="ccd-titlebar" onMouseDown={event=>{if(event.button===0&&document.documentElement.classList.contains('mac')&&!(event.target as Element).closest('button,a,input,[role=status]'))void getCurrentWindow().startDragging().catch(()=>{});}}><strong>Claude Code Desktop Switch</strong></div>
   <header className="ccd-bar" onMouseDown={event=>{if(event.button===0&&document.documentElement.classList.contains('mac')&&!(event.target as Element).closest('button,a,input,[role=status]'))void getCurrentWindow().startDragging().catch(()=>{});}}>
-   <div className="ccd-brand"><button type="button" className={`ccd-running control${state?.main_running?' on':residual?' residual':''}`} title={loading?running:state?.main_running||residual?t('点击关闭 Claude'):t('点击打开 Claude')} disabled={blocked||state?.processes==null} onClick={()=>{setStopAccepted(true);setError('');setClaudeAction(state?.main_running?'stop':residual?'residual':'open');}}><span className="ccd-running-text">{running}</span></button>{update.info?.available&&<button type="button" className="update-pill" onClick={()=>setDrawer('settings')}>{update.percent!==null?t('更新中 {v0}%',{v0:String(update.percent)}):update.busy?t('更新中…'):t('发现新版本 {v0}',{v0:update.info.latest})}</button>}</div>
+   <div className="ccd-brand"><button type="button" className={`ccd-running control${mainRunning?' on':residual?' residual':''}`} title={blocked||state?.processes==null?running:mainRunning||residual?t('点击关闭 Claude'):t('点击打开 Claude')} disabled={blocked||state?.processes==null} onClick={()=>{setStopAccepted(true);setError('');setClaudeAction(mainRunning?'stop':residual?'residual':'open');}}><span className="ccd-running-text" aria-live="polite">{running}</span></button>{update.info?.available&&<button type="button" className="update-pill" onClick={()=>setDrawer('settings')}>{update.percent!==null?t('更新中 {v0}%',{v0:String(update.percent)}):update.busy?t('更新中…'):t('发现新版本 {v0}',{v0:update.info.latest})}</button>}</div>
    <div className="ccd-tools">
     <button type="button" className="ccd-icon" title={t('刷新')} aria-label={t('刷新')} disabled={locked||loading} onClick={()=>void read()}><Refresh size={17} aria-hidden className={loading?'spin':''}/></button>
     <button type="button" className="ccd-icon" title={t('Claude 文件残留')} aria-label={t('Claude 文件残留')} aria-pressed={drawer==='residue'} onClick={()=>setDrawer('residue')}><EraserDefault size={17} aria-hidden/></button>
