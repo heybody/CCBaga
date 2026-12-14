@@ -17,6 +17,7 @@ portable_tests.rs: 合成身份的迁移/新机 HMAC/密钥隔离/真实保留�
 portable_windows.rs: 迁移包的 Windows 句柄所有者核验及成员名称边界；复用 TokenUser/实际 TokenOwner，拒绝 ADS、设备、尾点空格与大小写碰撞，不跟随名称检查信任已替换句柄。
 private.rs: POSIX 0700/0600 与 Windows 创建时指定当前用户所有者/独占 DACL、原子写入及拒绝复用已有目标的独占目录创建；已有目录仅校验，不改写父级权限；Win32 名称调用统一走长路径。
 tests.rs: 临时账号/会话的空身份、恢复、配置保留、损坏/链接拒绝、精确默认调试指针省略与根目录备份往返、选择删除、跨策略恢复与缺失主密钥拒绝；验证真实阶段与回滚，覆盖默认文件所有者、父级权限保留及不依赖 TEMP 长度的 Windows 超长路径往返，不接触真实账号。
+usage_watch.rs: 监听本地额度文件所在目录，合并写入与替换事件，仅通知主窗口重读，监听不可用时保留定时刷新。
 usage.rs: 额度只读来源（借鉴 vibe-coding/mpb-probe）：读 Claude 桌面 App 本地 plan-usage-history.json（version 2），按组织 UUID 取最后一条 5 小时/每周百分比与采样时间；不读钥匙串、不碰令牌、不联网，格式不符返回空。组织 UUID 存于 SavedSummary.org 与 Current.org（均不送 UI），旧摘要缺组织时等下次保存才显示额度。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 

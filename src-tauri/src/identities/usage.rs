@@ -1,5 +1,5 @@
 // [INPUT]: Claude 桌面 App 自己写在本地的 plan-usage-history.json（version 2：t 毫秒、org、u.fh/u.sd 百分比）。
-// [OUTPUT]: 按组织 UUID 取最后一条样本的 5 小时/每周已用百分比与采样时间。
+// [OUTPUT]: 供监听与读取共用的文件路径，按组织 UUID 取最后一条样本的 5 小时/每周已用百分比与采样时间。
 // [POS]: 额度只读来源，写法借鉴 vibe-coding/mpb-probe 的 Claude 采集器；不读钥匙串、不碰令牌、不联网，样本过期也如实返回采样时间。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,7 @@ pub fn org_id(value: Option<&str>) -> Option<String> {
     (!v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
         .then(|| v.to_ascii_lowercase())
 }
-fn history_path(home: &Path) -> Option<PathBuf> {
+pub(super) fn history_path(home: &Path) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         Some(home.join("Library/Application Support/Claude/plan-usage-history.json"))
