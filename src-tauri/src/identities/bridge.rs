@@ -23,6 +23,21 @@ fn revision(state: &State, live: Option<&str>) -> String {
         .collect()
 }
 
+// 与额度行按完整邮箱匹配，无需向界面传递归档中的邮箱原文。
+fn account_key(email: Option<&str>) -> Option<String> {
+    let normalized = email?.trim().to_lowercase();
+    if !normalized.contains('@') {
+        return None;
+    }
+    Some(
+        ring::digest::digest(&ring::digest::SHA256, normalized.as_bytes())
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
+}
+
 fn view(state: &State, revision: &str) -> Value {
     let records: Vec<_> = state
         .records
@@ -30,6 +45,7 @@ fn view(state: &State, revision: &str) -> Value {
         .map(|r| {
             let summary = state.summaries.get(&r.id);
             json!({"id":r.id,"name":r.name,"saved_at":r.saved_at,
+            "account_key":account_key(summary.and_then(|s|s.email.as_deref())),
             "plan":summary.and_then(|s|s.plan.as_ref()),
             "usage":summary.and_then(|s|s.usage.as_ref())})
         })
@@ -38,6 +54,7 @@ fn view(state: &State, revision: &str) -> Value {
         "running":state.running,"known":state.processes.is_some(),
         "recovery":state.recovery.is_some(),"options":state.options,
         "present":state.current.present || state.current.desktop_present,
+        "account_key":account_key(state.current.email.as_deref()),
         "current":state.current.display_name.as_deref().filter(|s|!s.is_empty())
             .or_else(||state.current.email.as_deref().and_then(|s|s.split('@').next())),
         "usage":state.current.usage})
@@ -151,6 +168,12 @@ mod tests {
         run(&["--confirm", &initial, "save", "账号甲"]).unwrap();
         let state = run(&["list"]).unwrap();
         assert!(!state.to_string().contains("fixture-a"));
+        assert!(!state.to_string().contains("a@example.invalid"));
+        assert_eq!(
+            state["account_key"],
+            account_key(Some(" A@EXAMPLE.invalid ")).unwrap()
+        );
+        assert_eq!(state["records"][0]["account_key"], state["account_key"]);
         let a = state["records"][0]["id"].as_str().unwrap();
         assert!(run(&["--confirm", &initial, "rename", a, "wrong"]).is_err());
         assert!(run(&["--confirm", &rev(), "delete", a]).is_err());
