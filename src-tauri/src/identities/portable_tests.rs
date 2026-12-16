@@ -283,3 +283,62 @@ fn desktop_uuid_import_rekeys_without_switching_and_rejects_duplicates() {
     assert!(target.import_pack(read_pack(&bytes, PASSWORD, &destination.root).unwrap(), &r).is_err());
     assert_eq!(target.records().len(), 1);
 }
+
+// 上游 #69，适配身份专用版的无浏览器迁移接口。
+#[test]
+fn portable_root_backups_import_when_source_home_is_absent() {
+    let (origin, mut source, _) = saved();
+    let backups = [".claude.json.backup", ".claude.json.backup.123"];
+    for name in backups { origin.write(name, b"synthetic-config-backup"); }
+    let reporter = Reporter::channel(None);
+    source.save_current("Portable A", &Policy::default(), &reporter).unwrap();
+    let original = source.records()[0].clone();
+    let pack = origin.root.join("offline-source.bagapack");
+    source.export_pack(&pack, PASSWORD, &original.id, &reporter).unwrap();
+    let bytes = fs::read(pack).unwrap();
+    assert_eq!(&bytes[..8], b"BAGAP001");
+
+    let mut destination = Fixture::new();
+    let previous_home = destination.home.clone();
+    destination.home = destination.root.join("different-user");
+    fs::rename(previous_home, &destination.home).unwrap();
+    destination.login("existing-B", "other-org", "keep-live-token");
+    destination.write(".claude/skills/keep", b"keep-local-skill");
+    let mut target = Store::open(&destination.vault, &destination.home).unwrap();
+    target.save_current("Existing B", &Policy::default(), &reporter).unwrap();
+    let existing = target.records()[0].clone();
+    let existing_archive = fs::read(destination.vault.join(&existing.archive)).unwrap();
+    let active = target.db.get("active").unwrap();
+    let key = fs::read(destination.vault.join("key.bin")).unwrap();
+
+    // ----- 模拟接收电脑没有源用户目录，不能靠同机夹具中的源文件通过白名单 -----
+    fs::rename(&origin.home, origin.root.join("detached-source-home")).unwrap();
+    assert!(!origin.home.exists());
+    for name in backups { assert!(!destination.home.join(name).exists()); }
+    let imported = read_pack(&bytes, PASSWORD, &destination.root).unwrap();
+    let row = target.import_pack(imported, &reporter).unwrap();
+    assert_eq!(target.records().len(), 2);
+    assert_ne!(row.id, original.id);
+    assert_ne!(row.account_key, original.account_key);
+    assert_eq!(target.db.get("active").unwrap(), active);
+    assert_eq!(destination.token(), "keep-live-token");
+    assert_eq!(fs::read(destination.vault.join("key.bin")).unwrap(), key);
+    assert_eq!(fs::read(destination.vault.join(&existing.archive)).unwrap(), existing_archive);
+    let stage = target.load(&row).unwrap();
+    assert_eq!(stage.manifest.home, destination.home);
+    for name in backups {
+        let n = stage.manifest.sources.iter().position(|s| s.path == destination.home.join(name)).unwrap();
+        assert_eq!(fs::read(stage.path.join(format!("data/{n}"))).unwrap(), b"synthetic-config-backup");
+        assert!(!destination.home.join(name).exists());
+    }
+    drop(stage);
+
+    // ----- 只有显式切换才恢复导入资料；本机已有身份与共享技能继续保留 -----
+    target.switch(&row.id, "Existing B", &Policy::default(), &reporter).unwrap();
+    for name in backups { assert_eq!(fs::read(destination.home.join(name)).unwrap(), b"synthetic-config-backup"); }
+    assert_eq!(destination.token(), "synthetic-token");
+    assert_eq!(fs::read(destination.home.join(".claude/history.jsonl")).unwrap(), b"synthetic-history");
+    assert_eq!(fs::read(destination.home.join(".claude/skills/keep")).unwrap(), b"keep-local-skill");
+    assert!(target.records().iter().any(|r| r.id == existing.id));
+    assert!(!origin.home.exists());
+}

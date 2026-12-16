@@ -423,6 +423,8 @@ pub(crate) async fn identities_export(app: tauri::AppHandle, id: String, grant: 
     let cleaner = app.state::<crate::cleaner::Cleaner>(); cleaner.enter()?;
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _lock = super::lock_vault(&super::vault(&worker)?)?;
         let reporter = Reporter::channel(Some(on_progress));
         let result = (|| {
             let store = Store::open_for_transfer(&super::vault(&worker)?, &crate::cleaner::identity::root()?)?;
@@ -441,6 +443,8 @@ pub(crate) async fn identities_import(app: tauri::AppHandle, grant: String, pass
     let cleaner = app.state::<crate::cleaner::Cleaner>(); cleaner.enter()?;
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _lock = super::lock_vault(&super::vault(&worker)?)?;
         let reporter = Reporter::channel(Some(on_progress));
         let result = (|| {
             let file = selected_file(&selection.path)?;

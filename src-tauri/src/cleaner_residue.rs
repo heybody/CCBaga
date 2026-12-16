@@ -198,6 +198,8 @@ pub async fn claude_residue_clean(
                 .app_data_dir()
                 .map_err(|_| "身份保险库无法定位。")?
                 .join("identity-vault");
+            #[cfg(target_os = "macos")]
+            let _lock = crate::identities::lock_vault(&vault)?;
             clean(&home()?, &vault, &plan, &ids, &state, running, &reporter)
         })();
         if let Err(error) = &result {

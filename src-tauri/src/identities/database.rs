@@ -227,12 +227,12 @@ impl Database {
             .map_err(error)?;
         Ok(())
     }
-    pub fn compact(&mut self) -> Result<(), String> {
+    pub fn compact(&self, verified_code: impl Fn(&Record, &str) -> bool) -> Result<(), String> {
         if self.get("recovery")?.is_some() {
             return Ok(());
         }
         let records = self.records()?;
-        let tx = self.connection.transaction().map_err(error)?;
+        let tx = self.connection.unchecked_transaction().map_err(error)?;
         // 空恢复标记回收后，当前指针不能悬挂在即将删除的空记录上。
         tx.execute(
             "UPDATE state SET value='empty' WHERE key='active' AND value IN (SELECT id FROM identities WHERE empty != 0)",
@@ -248,8 +248,10 @@ impl Database {
             .map_err(error)?;
         let mut seen = std::collections::HashMap::<String, String>::new();
         for record in records.into_iter().filter(|r| !r.empty) {
-            if let Some(key) = record.account_key.filter(|k| !k.is_empty()) {
-                if let Some(id) = seen.get(&key) {
+            if let Some(key) = record.account_key.as_ref().filter(|k| !k.is_empty()) {
+                if let Some(id) = seen.get(key) {
+                    // Desktop UUID 相同的旧卡片可能各自保有不同历史。
+                    if !verified_code(&record, key) { continue; }
                     tx.execute(
                         "UPDATE state SET value=?2 WHERE key='active' AND value=?1",
                         params![record.id, id],
@@ -260,7 +262,7 @@ impl Database {
                     tx.execute("DELETE FROM identities WHERE id=?1", [record.id])
                         .map_err(error)?;
                 } else {
-                    seen.insert(key, record.id);
+                    seen.insert(key.clone(), record.id);
                 }
             }
         }

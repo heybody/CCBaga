@@ -691,7 +691,7 @@ impl Store {
             // 当前账号仍是最新状态；避免用自己的旧快照覆盖当前刷新过的登录。
             reporter.log("commit", "running", "正在保存当前身份选择。", 0, Some(1));
             self.db.complete(target)?;
-            self.db.compact()?;
+            self.compact()?;
             let _ = self.collect_generations();
             reporter.log("commit", "ok", "当前身份选择已保存。", 1, Some(1));
             reporter.log("verify", "ok", "当前身份已经是所选身份。", 1, Some(1));
@@ -724,7 +724,7 @@ impl Store {
             reporter.log("commit", "running", "正在保存当前身份选择。", 0, Some(1));
             self.db.remember(&record)?;
             self.db.complete(target)?;
-            self.db.compact()?;
+            self.compact()?;
             let _ = self.collect_generations();
             reporter.log("commit", "ok", "当前身份选择已保存。", 1, Some(1));
             reporter.log("verify", "ok", "当前身份已经是所选身份。", 1, Some(1));
@@ -860,7 +860,7 @@ impl Store {
                     Some(1),
                 );
                 self.db.complete(&previous)?;
-                self.db.compact()?;
+                self.compact()?;
                 let _ = self.collect_generations();
                 reporter.log("rollback", "ok", "原身份选择已保留。", 1, Some(1));
                 return Err(error);
@@ -889,7 +889,7 @@ impl Store {
                     reporter.log("rollback", "error", reason, 0, None);
                 }
                 if rollback.is_ok() {
-                    self.db.compact()?;
+                    self.compact()?;
                     let _ = self.collect_generations();
                     reporter.log("rollback", "ok", "已恢复切换前的身份。", 1, Some(1));
                     return Err(format!("{error} 已恢复切换前的身份。"));
@@ -904,7 +904,7 @@ impl Store {
             );
             return Err(format!("{error} 原身份已暂存，请使用恢复操作。"));
         }
-        self.db.compact()?;
+        self.compact()?;
         // 目录已提交后才回收旧代次；回收失败保留加密文件，不把成功切换报为失败。
         let _ = self.collect_generations();
         if let Some(from) = carry_from {
@@ -1029,7 +1029,7 @@ impl Store {
                 .db
                 .set_summary(&record.id, &super::profile::summarize_stage(&outgoing));
         }
-        self.db.compact()?;
+        self.compact()?;
         let _ = self.collect_generations();
         reporter.log("commit", "ok", "恢复后的身份选择已提交。", 1, Some(1));
         reporter.log("verify", "ok", "原身份已恢复。", 1, Some(1));

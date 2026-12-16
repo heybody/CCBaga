@@ -3,6 +3,8 @@
 // [POS]: GUI 身份管理的原生入口；刷新只读工作区、不回收暂存文件；不提供凭据读取、任意文件或网络接口。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 mod archive;
+#[cfg(any(ccd_embedded, all(test, target_os = "macos")))]
+pub(crate) mod bridge;
 #[cfg(test)]
 mod backup_tests;
 #[cfg(test)]
@@ -14,16 +16,19 @@ mod credentials;
 pub(crate) mod database;
 #[cfg(test)]
 mod optimization_tests;
+#[cfg(not(ccd_embedded))]
 pub(crate) mod portable;
 pub(crate) mod private;
 mod profile;
 mod store;
 mod usage;
+#[cfg(not(ccd_embedded))]
 mod usage_watch;
 #[cfg(test)]
 mod tests;
 use crate::progress::{Progress, Reporter};
 use serde::{Deserialize, Serialize};
+#[cfg(not(ccd_embedded))]
 use tauri::{ipc::Channel, Manager};
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -113,7 +118,8 @@ fn name(value: &str) -> Result<String, String> {
         Ok(n.into())
     }
 }
-fn vault(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+#[cfg(not(ccd_embedded))]
+pub(crate) fn vault(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(app
         .path()
         .app_data_dir()
@@ -121,6 +127,7 @@ fn vault(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
         .join("identity-vault"))
 }
 /// 身份操作共用事务锁；两份滚动日志仅含阶段、路径与系统元数据。
+#[cfg(not(ccd_embedded))]
 fn diagnostic_reporter(app: &tauri::AppHandle, channel: Option<Channel<Progress>>) -> Result<Reporter, String> {
     let root = app.path().app_data_dir().map_err(|_| "诊断日志目录无法定位。")?.join("diagnostics");
     private::directory(&root)?;
@@ -146,16 +153,29 @@ fn diagnostic_reporter(app: &tauri::AppHandle, channel: Option<Channel<Progress>
     reporter.diagnostic(serde_json::json!({"event": "operation_start", "version": app.package_info().version.to_string(), "os": std::env::consts::OS}));
     Ok(reporter)
 }
+#[cfg(not(ccd_embedded))]
 fn state(app: &tauri::AppHandle) -> Result<State, String> {
-    let vault_path = vault(app)?;
-    let root_path = crate::cleaner::identity::root()?;
+    let home = crate::cleaner::identity::root()?;
+    usage_watch::ensure(app, &home);
+    read_state(&vault(app)?, &home)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn lock_vault(path: &std::path::Path) -> Result<std::fs::File, String> {
+    private::directory(path)?;
+    // 目录句柄随事务释放，崩溃时由系统解锁，不留下过期锁文件。
+    let dir = std::fs::File::open(path).map_err(store::problem)?;
+    dir.try_lock().map_err(|_| "另一个身份操作正在进行，请稍后刷新。")?;
+    Ok(dir)
+}
+
+fn read_state(vault_path: &std::path::Path, root_path: &std::path::Path) -> Result<State, String> {
     // 列表读取不能无锁打开会回收归档/暂存目录的 Store；文件事务只在持锁入口运行。
-    let db = database::Database::open(&vault_path)?;
+    let db = database::Database::open(vault_path)?;
     let records = db.records()?.into_iter().filter(|r| !r.empty).collect();
     let mut summaries = db.summaries()?;
     // 额度只读桌面 App 本地用量样本，按组织 UUID 对应；无样本或旧摘要缺组织时不显示。
-    usage_watch::ensure(app, &root_path);
-    let usage = usage::read(&root_path);
+    let usage = usage::read(root_path);
     if !usage.is_empty() {
         for (id, org) in db.summary_orgs()? {
             if let (Some(summary), Some(found)) = (summaries.get_mut(&id), usage.get(&org)) {
@@ -163,7 +183,7 @@ fn state(app: &tauri::AppHandle) -> Result<State, String> {
             }
         }
     }
-    let mut current = profile::read(&root_path);
+    let mut current = profile::read(root_path);
     current.usage = current.org.as_ref().and_then(|org| usage.get(org)).cloned();
     let found = crate::cleaner::identity::running_processes();
     // 检查失败显示未知；不能把查询错误当作已确认停止。
@@ -177,7 +197,7 @@ fn state(app: &tauri::AppHandle) -> Result<State, String> {
         summaries,
         processes,
         processes_truncated,
-        active: catalog::workspace_id(&vault_path, &root_path, &db)?
+        active: catalog::workspace_id(vault_path, root_path, &db)?
             .unwrap_or_else(|| "current".into()),
         recovery: db.get("recovery")?,
         running,
@@ -190,6 +210,7 @@ fn state(app: &tauri::AppHandle) -> Result<State, String> {
         },
     })
 }
+#[cfg(not(ccd_embedded))]
 #[tauri::command]
 pub async fn identities_options(
     app: tauri::AppHandle,
@@ -199,6 +220,8 @@ pub async fn identities_options(
     let cleaner = app.state::<crate::cleaner::Cleaner>();
     cleaner.enter()?;
     let result = (|| {
+        #[cfg(target_os = "macos")]
+        let _lock = lock_vault(&vault(&app)?)?;
         let db = database::Database::open(&vault(&app)?)?;
         db.set_flag("carry_sessions", carry_sessions)?;
         db.set_flag("fast_archive", fast_archive)?;
@@ -207,12 +230,18 @@ pub async fn identities_options(
     cleaner.leave();
     result
 }
+#[cfg(not(ccd_embedded))]
 #[tauri::command]
 pub async fn identities_read(app: tauri::AppHandle) -> Result<State, String> {
-    tauri::async_runtime::spawn_blocking(move || state(&app))
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _lock = lock_vault(&vault(&app)?)?;
+        state(&app)
+    })
         .await
         .map_err(|_| "身份列表读取被中断。".to_string())?
 }
+#[cfg(not(ccd_embedded))]
 #[tauri::command]
 pub async fn identities_stop(
     app: tauri::AppHandle,
@@ -229,6 +258,8 @@ pub async fn identities_stop(
     cleaner.enter()?;
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _lock = lock_vault(&vault(&worker)?)?;
         let reporter = diagnostic_reporter(&worker, on_progress)?;
         reporter.log("stop", "running", "正在结束已识别的 Claude 进程。", 0, None);
         let result = crate::cleaner::stop_processes();
@@ -246,6 +277,7 @@ pub async fn identities_stop(
     result
 }
 /// 主进程已退出时结束遗留的后台进程与服务；确认后主进程又打开则拒绝，不结束用户正在用的 Claude。
+#[cfg(not(ccd_embedded))]
 #[tauri::command]
 pub async fn identities_stop_residual(
     app: tauri::AppHandle,
@@ -258,6 +290,8 @@ pub async fn identities_stop_residual(
     cleaner.enter()?;
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _lock = lock_vault(&vault(&worker)?)?;
         let found = crate::cleaner::identity::running_processes()?;
         if found.iter().any(|row| row.helper.is_none()) {
             return Err("Claude 主进程正在运行，未结束残留。".to_string());
@@ -273,12 +307,15 @@ pub async fn identities_stop_residual(
     result
 }
 /// 只启动固定的 Claude 应用；与身份事务互斥，未完成恢复时拒绝打开。
+#[cfg(not(ccd_embedded))]
 #[tauri::command]
 pub async fn identities_open_claude(app: tauri::AppHandle) -> Result<(), String> {
     let cleaner = app.state::<crate::cleaner::Cleaner>();
     cleaner.enter()?;
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _lock = lock_vault(&vault(&worker)?)?;
         let db = database::Database::open(&vault(&worker)?)?;
         if db.get("recovery")?.is_some() {
             return Err("请先完成身份恢复，再打开 Claude。".into());
@@ -307,6 +344,7 @@ pub async fn identities_open_claude(app: tauri::AppHandle) -> Result<(), String>
     cleaner.leave();
     result
 }
+#[cfg(not(ccd_embedded))]
 #[tauri::command]
 pub async fn identities_save(
     app: tauri::AppHandle,
@@ -319,6 +357,8 @@ pub async fn identities_save(
     cleaner.enter()?;
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _lock = lock_vault(&vault(&worker)?)?;
         let reporter = diagnostic_reporter(&worker, Some(on_progress))?;
         let result = (|| {
             let mut store =
@@ -337,6 +377,7 @@ pub async fn identities_save(
     cleaner.leave();
     result
 }
+#[cfg(not(ccd_embedded))]
 #[tauri::command]
 pub async fn identities_switch(
     app: tauri::AppHandle,
@@ -354,6 +395,8 @@ pub async fn identities_switch(
     cleaner.enter()?;
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _lock = lock_vault(&vault(&worker)?)?;
         let reporter = diagnostic_reporter(&worker, Some(on_progress))?;
         let result = (|| {
             let mut store =
@@ -377,6 +420,7 @@ pub async fn identities_switch(
     cleaner.leave();
     result
 }
+#[cfg(not(ccd_embedded))]
 #[tauri::command]
 pub async fn identities_rename(
     app: tauri::AppHandle,
@@ -391,6 +435,8 @@ pub async fn identities_rename(
     cleaner.enter()?;
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _lock = lock_vault(&vault(&worker)?)?;
         let db = database::Database::open(&vault(&worker)?)?;
         if db.get("recovery")?.is_some() {
             return Err("请先恢复未完成的身份切换。".into());
@@ -405,6 +451,7 @@ pub async fn identities_rename(
     result
 }
 
+#[cfg(not(ccd_embedded))]
 #[tauri::command]
 pub async fn identities_delete(
     app: tauri::AppHandle,
@@ -419,6 +466,8 @@ pub async fn identities_delete(
     cleaner.enter()?;
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _lock = lock_vault(&vault(&worker)?)?;
         let reporter = diagnostic_reporter(&worker, Some(on_progress))?;
         let action = || {
             let mut store =

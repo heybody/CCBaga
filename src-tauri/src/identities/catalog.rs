@@ -163,6 +163,16 @@ impl Store {
         if migrate_desktop { self.db.set_flag("desktop_uuid_index_v1", true)?; }
         Ok(())
     }
+    pub(super) fn compact(&self) -> Result<(), String> {
+        // 仅在确实遇到重复索引时验收旧归档。只延续已验证的 Code 账号去重，
+        // 不因补建 Desktop 索引或验收失败而自动删除历史备份。
+        self.db.compact(|row, expected| {
+            let Ok(stage) = self.load(row) else { return false; };
+            let path = stage.manifest.home.join(".claude.json");
+            let Some(n) = stage.manifest.sources.iter().position(|s| s.path == path) else { return false; };
+            matches!(file_key(&stage.data(n), &self.key), Ok(Some(actual)) if actual == expected)
+        })
+    }
     pub(super) fn collect_generations(&self) -> Result<(), String> {
         let records = self.db.records()?;
         for entry in fs::read_dir(&self.vault).map_err(|_| "身份保险库无法读取。")? {

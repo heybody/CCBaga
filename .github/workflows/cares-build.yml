@@ -69,6 +69,16 @@ jobs:
           clang -fobjc-arc -framework Foundation -framework Security src-tauri/native/IdentityTests.m -o "$identity_test"
           "$identity_test"
           cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+      - name: 构建 MBP Agent 使用的独立静态库
+        run: |
+          cargo build --locked --release --manifest-path ccd-core/Cargo.toml --target aarch64-apple-darwin
+          mkdir -p core-out
+          cp ccd-core/target/aarch64-apple-darwin/release/libccd_core.a LICENSE core-out/
+          cd core-out && shasum -a 256 libccd_core.a > checksums.txt
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ccd-core-macos-arm64
+          path: core-out/
       - name: 构建 CCD Switch
         run: bun run tauri build --target aarch64-apple-darwin --bundles app --features custom-protocol --config packaging/cares/local-build.json
       - name: 打包

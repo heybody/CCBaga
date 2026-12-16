@@ -40,3 +40,4 @@ identity-vault/
 identities.sqlite*
 key.bin
 vendor/glib/Cargo.lock
+/ccd-core/target/

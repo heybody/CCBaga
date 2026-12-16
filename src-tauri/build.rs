@@ -3,6 +3,7 @@
 // [POS]: 原生宿主的构建边界。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(ccd_embedded)");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         cc::Build::new()
             .file("native/Clipboard.m")

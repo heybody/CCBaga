@@ -6,6 +6,7 @@ use serde::Serialize;
 use std::sync::Mutex;
 use std::time::Instant;
 use std::{fs::File, io::Write, time::{SystemTime, UNIX_EPOCH}};
+#[cfg(not(ccd_embedded))]
 use tauri::ipc::Channel;
 #[derive(Clone, Serialize)]
 pub struct Progress {
@@ -18,15 +19,17 @@ pub struct Progress {
 }
 pub(crate) struct Reporter {
     started: Instant,
+    #[cfg(not(ccd_embedded))]
     channel: Option<Channel<Progress>>,
     events: Mutex<Vec<Progress>>,
     disk: Mutex<Option<File>>,
     operation: String,
 }
 impl Reporter {
-    pub(crate) fn channel(channel: Option<Channel<Progress>>) -> Self {
+    pub(crate) fn channel(#[cfg(not(ccd_embedded))] channel: Option<Channel<Progress>>, #[cfg(ccd_embedded)] _: Option<()>) -> Self {
         Self {
             started: Instant::now(),
+            #[cfg(not(ccd_embedded))]
             channel,
             events: Mutex::new(Vec::new()),
             disk: Mutex::new(None),
@@ -79,6 +82,7 @@ impl Reporter {
             events.remove(0);
         }
         events.push(event.clone());
+        #[cfg(not(ccd_embedded))]
         if let Some(channel) = &self.channel {
             let _ = channel.send(event);
         }

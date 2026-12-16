@@ -202,8 +202,12 @@ pub async fn claude_cli_manage(
         return Err("无效的 Claude Code 安装操作。".into());
     }
     let state = app.state::<Cleaner>();
+    #[cfg(target_os = "macos")]
+    let vault = crate::identities::vault(&app)?;
     state.enter()?;
     let result = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _lock = crate::identities::lock_vault(&vault)?;
         let log = Arc::new(Reporter::channel(Some(on_progress)));
         let result = (|| {
             if crate::cleaner::cli_running()? {

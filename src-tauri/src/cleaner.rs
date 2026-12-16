@@ -21,6 +21,7 @@ use std::{
         Mutex,
     },
 };
+#[cfg(not(ccd_embedded))]
 use tauri::{ipc::Channel, Manager};
 #[path = "cleaner_config.rs"]
 mod config;
@@ -30,6 +31,7 @@ mod file_io;
 mod folder;
 #[path = "cleaner_identity.rs"]
 pub(crate) mod identity;
+#[cfg(not(ccd_embedded))]
 #[path = "cleaner_residue.rs"]
 pub(crate) mod residue;
 #[path = "cleaner_targets.rs"]
@@ -529,6 +531,7 @@ pub(crate) fn cli_running() -> Result<bool, String> {
         )
     }))
 }
+#[cfg(not(ccd_embedded))]
 #[tauri::command]
 pub async fn cleaner_processes() -> Result<Vec<ClaudeProcess>, String> {
     tauri::async_runtime::spawn_blocking(processes)
@@ -603,6 +606,7 @@ fn scan_scope(
         current_scan(&home()?, org)
     }
 }
+#[cfg(not(ccd_embedded))]
 #[tauri::command]
 pub async fn cleaner_scan(
     app: tauri::AppHandle,
@@ -693,12 +697,15 @@ pub(crate) fn stop_background_services() -> Result<(), String> {
 pub(crate) fn stop_background_services() -> Result<(), String> {
     Ok(())
 }
+#[cfg(not(ccd_embedded))]
 #[tauri::command]
 pub async fn cleaner_stop(app: tauri::AppHandle) -> Result<Scan, String> {
     let state = app.state::<Cleaner>();
     state.enter()?;
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _lock = crate::identities::lock_vault(&crate::identities::vault(&worker)?)?;
         let count = stop_processes()?;
         let plan = worker.state::<Cleaner>().plan.lock().unwrap().clone();
         let mut scan = scan_scope(

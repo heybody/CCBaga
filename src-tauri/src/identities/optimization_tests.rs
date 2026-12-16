@@ -1298,6 +1298,28 @@ mod desktop_uuid {
         }
     }
     #[test]
+    fn desktop_uuid_preserves_distinct_historical_backups_after_indexing() {
+        let f = Fixture::new();
+        let p = Policy::default();
+        let r = Reporter::channel(None);
+        let s = store::Store::open(&f.vault, &f.home).unwrap();
+        let mut originals = Vec::new();
+        for i in 1..=2 {
+            login(&f, "desktop-a");
+            f.write(".claude/history.jsonl", format!("history-{i}").as_bytes());
+            let (mut row, _stage) = s.save_checkpoint("历史", &p, &r).unwrap();
+            row.account_key = None;
+            row.saved_at = i;
+            s.db.remember(&row).unwrap();
+            originals.push(row);
+        }
+        drop(s);
+        let mut s = store::Store::open(&f.vault, &f.home).unwrap();
+        s.switch(&originals[1].id, "甲", &p, &r).unwrap();
+        assert_eq!(s.records().len(), 2);
+        for row in originals { assert!(f.vault.join(row.archive).is_file()); }
+    }
+    #[test]
     fn desktop_uuid_legacy_archive_backfills_from_saved_data_once() {
         let f = Fixture::new();
         login(&f, "saved-a");
