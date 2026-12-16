@@ -129,7 +129,22 @@ pub(crate) fn execute(home: &Path, vault: &Path, args: &[String]) -> Result<Valu
         ("stop", []) if state.running && state.processes.is_some() => {
             crate::cleaner::stop_processes()?;
         }
-        ("open", []) if !state.running => {
+        #[cfg(ccd_embedded)]
+        ("quit-desktop", [pid]) => {
+            extern "C" {
+                fn ccd_quit_desktop(pid: i32) -> i32;
+            }
+            let pid = pid
+                .parse::<i32>()
+                .ok()
+                .filter(|p| *p > 0)
+                .ok_or("桌面进程无效。")?;
+            if unsafe { ccd_quit_desktop(pid) } != 1 {
+                return Err("Claude Desktop 状态已变化或未接受退出请求。".into());
+            }
+        }
+        // 仅有 Claude Code 在运行时也允许打开桌面应用。
+        ("open", []) if state.processes.is_some() => {
             let status = std::process::Command::new("/usr/bin/open")
                 .args(["-b", "com.anthropic.claudefordesktop"])
                 .status();
@@ -165,6 +180,7 @@ mod tests {
         f.login("a", "org", "fixture-a");
         let initial = rev();
         assert!(run(&["save", "a"]).is_err());
+        assert!(run(&["--confirm", &initial, "quit-desktop", "-1"]).is_err());
         run(&["--confirm", &initial, "save", "账号甲"]).unwrap();
         let state = run(&["list"]).unwrap();
         assert!(!state.to_string().contains("fixture-a"));

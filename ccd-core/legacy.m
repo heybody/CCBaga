@@ -9,3 +9,12 @@ int ccd_legacy_running(void) {
         return 0;
     }
 }
+
+// 仅向用户确认时的桌面应用发送正常退出请求，保留独立的 Claude Code 会话。
+int ccd_quit_desktop(int pid) {
+    @autoreleasepool {
+        NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        if (![app.bundleIdentifier isEqualToString:@"com.anthropic.claudefordesktop"]) return 0;
+        return [app terminate] ? 1 : 0;
+    }
+}
